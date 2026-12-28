@@ -92,6 +92,7 @@ let tab='Home',pop={movie:[],series:[]},heroItem;
 let acct={};try{acct=JSON.parse(localStorage.getItem('issync_auth'))||{}}catch(e){}
 lib=lib.filter(m=>!m.from.includes('Sample'));
 const keep=()=>{save();try{localStorage.setItem('issync_auth',JSON.stringify(acct))}catch(e){}};
+/* cache: how long (hours) each kind of lookup stays fresh */
 const TTL=[[/cinemeta.*search=/,1],[/cinemeta.*\/catalog\//,6],[/cinemeta.*\/meta\/series\//,12],[/cinemeta.*\/meta\/movie\//,168],[/api\.trakt\.tv\/(movies|shows)\//,168],[/api\.themoviedb\.org/,168]];
 const CACHE='issync-data';
 async function json(u,o){const hours=TTL.find(t=>t[0].test(u))?.[1];let c,old;
@@ -133,7 +134,8 @@ function render(){
  const pool=(mine.some(m=>!m.seen&&ok(m))?mine.filter(m=>!m.seen):web).filter(ok);
  if(!pool.includes(heroItem))heroItem=pool[Math.floor(Math.random()*Math.min(pool.length,20))];
  const genres={};mine.forEach(m=>m.genres.forEach(g=>(genres[g]??=[]).push(m)));
- app.innerHTML=(heroItem?hero(heroItem,`<button class="play" data-trailer="${esc(heroItem.id)}">▶ Play trailer</button><button data-id="${esc(heroItem.id)}">More info</button>`):(popFailed||(!vetting&&(pop.movie.length||pop.series.length))?`<div class="page"><h2>Nothing to show yet</h2><p class="mute">${ME.limit&&!acct.tmdb?'Add a TMDB key on the Main profile to use age limits.':''}</p></div>`:'<div class="hero sk"></div><div class="rail">'+skel(8)+'</div>'));
+ app.innerHTML=(heroItem?hero(heroItem,`<button class="play" data-trailer="${esc(heroItem.id)}">▶ Play trailer</button><button data-id="${esc(heroItem.id)}">More info</button>`):(popFailed||(!vetting&&(pop.movie.length||pop.series.length))?`<div class="page"><h2>Nothing to show yet</h2><p class="mute">${ME.limit&&!acct.tmdb?'Add a TMDB key on the Main profile to use age limits.':''}</p></div>`:'<div class="hero sk"></div><div class="rail">'+skel(8)+'</div>'))
+ ;
  const rows=[['Continue watching',mine.filter(m=>m.progress)],['Your watchlist',mine.filter(m=>m.list)],...['Stremio','Trakt','IMDb'].map(x=>['From '+x,mine.filter(m=>m.from.includes(x))]),['Top rated in your library',mine.filter(m=>m.rating>=7.5).sort((a,b)=>b.rating-a.rating)],['Popular films',t==='TV Show'?[]:pop.movie],['Popular shows',t==='Movie'?[]:pop.series],...Object.entries(genres).filter(g=>g[1].length>3).sort((a,b)=>b[1].length-a[1].length).slice(0,6)];
  app.insertAdjacentHTML('beforeend','<div id="tm"></div><div id="because"></div><div id="rows"></div>');tmRows();because();lazy($('#rows'),rows.filter(r=>r[1].length),r=>rail(r[0],r[1]),4)}
 let found=[],st,seq=0,busyQ=false;
@@ -143,6 +145,7 @@ function search(q){clearTimeout(st);const n=++seq;found=[];busyQ=q.length>1;rend
   if(n!==seq)return;busyQ=false;if(r.every(x=>!x))fail('Search failed. Check your connection.',()=>search($('#q').value.trim()));
   found=r.flatMap(x=>x?.metas||[]).map(norm);render()},300)}
 $('#q').oninput=e=>search(e.target.value.trim());
+/* artwork: Cinemeta's image server first, Trakt when that fails */
 const ART={},pic=(type,m,cls='')=>`<img ${cls?`class="${cls}"`:''} data-art="${type}" data-t="${esc(m.id)}" data-k="${kind(m)}" alt="${type==='logo'?esc(m.title):''}" ${type==='poster'?'loading="lazy"':''} src="${art(type,m.id)}">`;
 function noArt(el){if(el.dataset.art!=='logo')return el.remove();const h=document.createElement('h1');h.textContent=el.alt;el.replaceWith(h)}
 document.addEventListener('error',async e=>{const el=e.target,d=el.dataset;if(!d?.art)return;if(d.done||!acct.tr)return noArt(el);d.done=1;
@@ -165,13 +168,16 @@ function guideBody(id){const d=PG[id]||{},rated=k=>d[k]?.level!=null;
  <p class="mute" style="margin:14px 0 8px">Tap a level on any card to record it.</p><a class="btn" target="_blank" rel="noopener" href="https://www.imdb.com/title/${enc(id)}/parentalguide/">View on IMDb</a>`}
 function storeGuide(id){try{localStorage.setItem('issync_guides',JSON.stringify(PG))}catch(e){say('Could not save the guide')}$('#pg').innerHTML=guideBody(id)}
 function setLevel(id,k,i){(PG[id]??={})[k]={notes:[],...PG[id][k],level:i,vote:''};storeGuide(id)}
+/* storage: IndexedDB holds the library and episode marks */
 let idbP;const idb=()=>idbP??=new Promise((ok,no)=>{const r=indexedDB.open('issync',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
 async function kv(k,v){const db=await idb(),read=v===undefined;return new Promise((ok,no)=>{const t=db.transaction('kv',read?'readonly':'readwrite'),s=t.objectStore('kv'),q=read?s.get(k):s.put(v,k);t.oncomplete=()=>ok(q.result);t.onabort=t.onerror=()=>no(t.error)})}
 const slim=()=>lib.map(({videos,full,sw,...m})=>m);
 function save(){kv('lib'+SF,slim()).catch(()=>{try{localStorage.setItem(KEY+SF,JSON.stringify(slim()))}catch(e){say('This browser could not save your changes')}})}
+/* load long lists in batches */
 function lazy(box,items,fn,size){let n=0;const end=document.createElement('div');end.style.height='1px';box.after(end);
  const o=new IntersectionObserver(e=>{if(!end.isConnected)return o.disconnect();if(e[0].isIntersecting)step()},{rootMargin:'600px'});
  function step(){box.insertAdjacentHTML('beforeend',items.slice(n,n+=size).map(fn).join(''));o.unobserve(end);if(n<items.length)o.observe(end)}step()}
+/* My List filters */
 const F={g:'',y:'',r:'',w:'',s:'added'};
 function myList(app){const pick=(k,label,opts)=>`<select aria-label="${label}" onchange="F.${k}=this.value;render()">${opts.map(([v,t])=>`<option value="${esc(v)}" ${F[k]===String(v)?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
  const genres=[...new Set(lib.flatMap(m=>m.genres))].sort(),decades=[...new Set(lib.filter(m=>m.year).map(m=>Math.floor(m.year/10)*10))].sort((a,b)=>b-a);
@@ -179,11 +185,13 @@ function myList(app){const pick=(k,label,opts)=>`<select aria-label="${label}" o
   .sort((a,b)=>F.s==='title'?a.title.localeCompare(b.title):(b[F.s]||0)-(a[F.s]||0));
  app.innerHTML=`<div class="filters">${pick('g','Genre',[['','All genres'],...genres.map(g=>[g,g])])}${pick('y','Year',[['','Any year'],...decades.map(d=>[d,d+'s'])])}${pick('r','Rating',[['','Any rating'],['6','6+'],['7','7+'],['8','8+']])}${pick('w','Watched',[['','Watched or not'],['1','Watched'],['0','Unwatched']])}${pick('s','Sort',[['added','Recently added'],['rating','Top rated'],['year','Newest'],['title','A to Z']])}</div>
  <section><h2>${list.length} of ${lib.length} titles</h2></section><div class="grid" id="grid"></div>`;lazy($('#grid'),list,card,60)}
+/* episode progress */
 let EPS={},curSeason;
 const epn=v=>v.episode||v.number,key=v=>v.season+':'+epn(v);
 const isSeen=(m,v)=>EPS[m.id]?.[key(v)]??!!(m.tw?.includes(key(v))||m.sw?.includes(v.id));
 function nextEp(m){const l=(m.videos||[]).filter(v=>v.season>0&&!(Date.parse(v.released)>Date.now())).sort((a,b)=>a.season-b.season||epn(a)-epn(b));
  let last=-1;l.forEach((v,i)=>{if(isSeen(m,v))last=i});return l[last+1]}
+/* Stremio stores watched episodes as "anchorVideo:length:compressed bits" */
 async function stremioSeen(m){if(!m.w||!m.videos)return;const p=m.w.split(':'),data=p.pop(),len=+p.pop(),ids=m.videos.map(v=>v.id),anchor=ids.indexOf(p.join(':'));if(anchor<0)return;
  const raw=Uint8Array.from(atob(data),c=>c.charCodeAt(0)),bits=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer()),off=len-anchor-1;
  m.sw=ids.filter((x,i)=>i+off>=0&&bits[(i+off)>>3]&(1<<((i+off)%8)))}
@@ -191,6 +199,7 @@ async function progress(m){try{await stremioSeen(m)}catch(e){}
  if(MAIN&&acct.tr)try{const d=await(await fetch(`${T}/shows/${enc(m.id)}/progress/watched`,{headers:{Authorization:'Bearer '+acct.tr.access_token,'trakt-api-version':'2','trakt-api-key':acct.tr.id}})).json();
   m.tw=d.seasons.flatMap(s=>s.episodes.filter(e=>e.completed).map(e=>s.number+':'+e.number))}catch(e){}}
 function toggleEp(k){const m=get(openId),v=m.videos.find(x=>key(x)===k);(EPS[m.id]??={})[k]=!isSeen(m,v);kv('eps'+SF,EPS).catch(()=>say('Could not save that'));detail(openId,curSeason)}
+/* cast pages (TMDB) */
 const CAST={},face=p=>p?`<img loading="lazy" alt="" src="https://image.tmdb.org/t/p/w342${esc(p)}">`:'';
 function castHTML(m){const c=CAST[m.id];if(c)return `<section><h2>Cast</h2><div class="rail">${c.map(p=>`<button class="card" data-person="${+p.id}">${esc(p.name)}${face(p.img)}<span class="nm">${esc(p.name)}</span></button>`).join('')}</div></section>`;
  return m.cast?`<div class="page"><p class="mute">Cast: ${esc([].concat(m.cast).slice(0,8).join(', '))}${acct.tmdb?'':'. Add a TMDB key in Accounts to tap through to actors.'}</p></div>`:''}
@@ -219,6 +228,7 @@ async function trailer(id){const m=get(id);if(!m)return;openId=id;show('<div cla
 document.onclick=e=>{const b=e.target.closest('[data-tab],[data-id],[data-trailer],[data-season],[data-back],[data-person],[data-tm],[data-ep],[data-mylist],[data-hide]');if(!b)return;const d=b.dataset;
  if(d.tab){tab=d.tab;heroItem=null;$('#q').value='';found=[];seq++;render();$('#scroll').scrollTo(0,0)}else if('back'in d)history.back();else if(d.trailer)trailer(d.trailer);else if(d.person)person(d.person);else if(d.tm)openTm(d.tm);else if(d.ep)toggleEp(d.ep);else if('mylist'in d)myToggle();else if('hide'in d)hideTitle();else if(d.season)detail(openId,+d.season);else detail(d.id)};
 function say(t){toast(t);const e=$('#toast');e.textContent=t;try{e.hidePopover();e.showPopover()}catch(x){}setTimeout(()=>{e.textContent='';try{e.hidePopover()}catch(x){}},3500)}
+/* accounts */
 function replace(src,items){lib.forEach(m=>{if(m.from.includes(src)){m.from=m.from.filter(f=>f!==src);if(src==='Stremio'){delete m.progress;delete m.w;delete m.sw}if(src==='Trakt'){delete m.list;delete m.tw}}});items.forEach(add);lib=lib.filter(m=>m.from.length);(acct.last??={})[src]=Date.now();keep();render();say(`Synced ${items.length} entries from ${src}`);enrich()}
 const api=async(p,b)=>{const r=await json('https://api.strem.io/api/'+p,{method:'POST',body:JSON.stringify(b)});if(r.error)throw Error(r.error.message);return r.result};
 async function stremio(){try{
@@ -237,6 +247,7 @@ async function slink(){const run=linking={},w=window.open('','_blank');try{
  if(run===linking)say('The Stremio code expired. Try again.')
 }catch(e){w?.close();say('Stremio linking is unavailable. Use email instead.')}}
 function expired(){delete acct.st;keep();fail('Your Stremio sign-in has ended. Your library is still saved.',()=>{tab='Accounts';render()});$('#err button').textContent='Link again'}
+/* age ratings from TMDB: UK first, then US */
 let AGES={};try{AGES=JSON.parse(localStorage.getItem('issync_ages'))||{}}catch(e){}
 for(const k in AGES)if(AGES[k]==null)delete AGES[k];
 const TM='https://api.themoviedb.org/3/';
@@ -275,6 +286,7 @@ function accounts(){$('#app').innerHTML=`<div class="page"><h2>Stremio ${acct.st
 let busy;
 async function enrich(){if(busy)return;busy=1;const todo=lib.filter(m=>!m.genres.length&&!m.full).slice(0,120);
  while(todo.length)await Promise.all(todo.splice(0,4).map(full));busy=0;keep();if(tab!=='Accounts'&&!dlg.open)render()}
+/* profiles: each has its own list, episode marks and hidden titles. Linked accounts belong to Main. */
 let PR;try{PR=JSON.parse(localStorage.getItem('issync_profiles'))}catch(e){}
 PR??={cur:'main',list:[{id:'main',name:'Main',limit:''}],pin:''};
 const ME=PR.list.find(p=>p.id===PR.cur)||PR.list[0],MAIN=ME.id==='main',SF=MAIN?'':':'+ME.id;
@@ -284,6 +296,7 @@ const ok=m=>!HIDE[m.id]&&(!ME.limit||RANK[AGES[m.id]]<=RANK[ME.limit]);
 const tried=new Set();let vetting=false;
 async function vet(list){if(!ME.limit||vetting||!acct.tmdb)return;const todo=list.filter(m=>AGES[m.id]==null&&!tried.has(m.id));if(!todo.length)return;vetting=true;
  while(todo.length){await Promise.all(todo.splice(0,6).map(m=>{tried.add(m.id);return age(m.id)}))}vetting=false;render()}
+/* where to watch (UK), data from JustWatch via TMDB */
 const WHERE={};
 async function findTm(id){const[t,n]=id.split(':');return n?{[t+'_results']:[{id:+n}]}:tmdb(`find/${enc(id)}?external_source=imdb_id`)}
 async function tid(id){const f=await findTm(id);return f.movie_results?.[0]?['movie',+f.movie_results[0].id]:f.tv_results?.[0]?['tv',+f.tv_results[0].id]:null}
@@ -294,18 +307,22 @@ async function where(id){if(!acct.tmdb)return;if(!WHERE[id]){WHERE[id]=[];try{co
    WHERE[id]=[...new Map([...g.flatrate||[],...g.free||[],...g.ads||[]].map(p=>[p.provider_id,p])).values()]}}catch(e){delete WHERE[id];return}}
  document.querySelectorAll('[data-where]').forEach(el=>{if(el.dataset.where===id)el.innerHTML=logos(id).slice(0,2).join('')});
  const w=$('#wp');if(w&&w.dataset.id===id)w.innerHTML=whereHTML(id)}
+/* calendar: last 7 days and next 60 for shows in this profile */
 async function calendar(app){const shows=lib.filter(m=>m.type==='TV Show'&&ok(m)).slice(0,80);app.innerHTML='<section><h2>Calendar</h2></section><div id="cal" class="page"><p class="mute">Checking your shows…</p></div>';
  const out=[],from=Date.now()-7*864e5,to=Date.now()+60*864e5,q=[...shows];
  while(q.length)await Promise.all(q.splice(0,4).map(async m=>{await full(m);(m.videos||[]).forEach(v=>{const d=Date.parse(v.released);if(v.season>0&&d>from&&d<to)out.push({d,m,v})})}));
  const el=$('#cal');if(!el||tab!=='Calendar')return;let day='';
  el.innerHTML=out.sort((a,b)=>a.d-b.d).map(({d,m,v})=>{const h=new Date(d).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'}),head=h===day?'':`<h2>${day=h}</h2>`;return head+`<button data-id="${esc(m.id)}">${esc(m.title)}, S${+v.season} E${+epn(v)}</button>`}).join('')||'<p>No episodes due for the shows in your list.</p>'}
+/* because you watched */
 async function because(){if(!acct.tmdb||ME.limit)return;const box=$('#because');if(!box)return;
  for(const m of lib.filter(m=>m.seen||m.progress).slice(-3).reverse())try{const t=await tid(m.id);if(!t)continue;const hidden=Object.values(HIDE);
   const l=(await tmdb(`${t[0]}/${t[1]}/recommendations`)).results.filter(x=>x.poster_path&&!hidden.includes(x.title||x.name)).slice(0,20);
   if(!box.isConnected)return;if(l.length)box.insertAdjacentHTML('beforeend',`<section><h2>Because you watched ${esc(m.title)}</h2><div class="rail">${l.map(x=>`${tmCard(t[0],x)}`).join('')}</div></section>`)}catch(e){}}
+/* title page actions */
 const actions=m=>`<button data-mylist>${lib.includes(m)?'Remove from my list':'+ My list'}</button><button data-hide>Not interested</button>`;
 function myToggle(){const m=get(openId);if(!m)return;if(lib.includes(m)){found.push(m);lib=lib.filter(x=>x!==m)}else lib.push({...m,added:Date.now(),from:['Mine']});save();say('My List updated');detail(m.id,curSeason)}
 function hideTitle(){const m=get(openId);if(!m)return;HIDE[m.id]=m.title;kv('hide'+SF,HIDE);say('You will not be shown this again');history.back();render()}
+/* TV remote and keyboard: arrows move to the nearest control */
 addEventListener('keydown',e=>{if((e.key==='Backspace'||e.key==='GoBack')&&dlg.open&&!/INPUT|TEXTAREA/.test(e.target.tagName)){e.preventDefault();return history.back()}
  const dir={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!dir||(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&dir[0]))return;
  const all=[...(who.open?who:dlg.open?dlg:document).querySelectorAll('button,a[href],input,select,summary')].filter(x=>x.offsetParent!==null||x.closest('nav,.close')||x.matches('.close'));
@@ -323,6 +340,7 @@ const baseAccounts=accounts;
 accounts=function(){const typed=[...document.querySelectorAll('#app input:not([type=file])')].map(e=>[e.id,e.value]);if(MAIN){baseAccounts();$('#app .page').insertAdjacentHTML('afterbegin',profileHTML()+rdHTML()+tioHTML())}else $('#app').innerHTML=`<div class="page">${profileHTML()}</div>`;typed.forEach(([id,v])=>{const e=id&&document.getElementById(id);if(e&&v)e.value=v})};
 const keepPR=()=>localStorage.setItem('issync_profiles',JSON.stringify(PR));
 const hash=async t=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('issync'+t)))].join('.');
+/* original profile characters, drawn here */
 const eyes='<circle cx="36" cy="50" r="6"/><circle cx="64" cy="50" r="6"/><path d="M36 68q14 12 28 0" fill="none" stroke="#000" stroke-width="5" stroke-linecap="round"/>';
 const CHARS=[['#e11d48','<rect x="20" y="26" width="60" height="58" rx="12" fill="#e5e7eb"/><path d="M50 26V12" stroke="#e5e7eb" stroke-width="6"/><circle cx="50" cy="12" r="6" fill="#facc15"/>'],
 ['#7c3aed','<path d="M18 22l22 14h20l22-14v40a32 28 0 01-64 0z" fill="#fbbf24"/>'],['#0d9488','<ellipse cx="50" cy="52" rx="34" ry="38" fill="#a3e635"/>'],
@@ -334,6 +352,7 @@ function panel(html){who.innerHTML=`<div class="whobox">${html}</div>`;if(!who.o
 const tile=(p,fn,edit)=>`<button class="prof ${p.id===ME.id?'on':''}" onclick="${fn}('${esc(p.id)}')"><span><img alt="" src="${esc(av(p))}">${edit?'<i>✎</i>':''}</span>${esc(p.name)}${p.limit?`<small>Up to ${esc(p.limit)}</small>`:''}</button>`;
 function picker(manage){panel(`<h1>${manage?'Manage profiles':'Who’s watching?'}</h1><div class="profs">${PR.list.map(p=>tile(p,manage?'editProfile':'useProfile',manage)).join('')}${PR.list.length<8?'<button class="prof add" onclick="newProfile()"><span>+</span>Add profile</button>':''}</div>
  <div class="acts"><button onclick="${manage?'picker()':'manageProfiles()'}">${manage?'Done':'Manage profiles'}</button>${manage||locked()?'':'<button onclick="who.close()">Close</button>'}</div>`)}
+/* PIN pad: each profile can have its own 4 digit PIN */
 if(PR.pin){PR.list[0].pin??=PR.pin;delete PR.pin;keepPR()}
 function pinPad(title,note=''){return new Promise(res=>{let v='';panel(`<h1>${esc(title)}</h1><p class="mute">${esc(note)}</p><div class="dots"><i></i><i></i><i></i><i></i></div><div class="pad">${[1,2,3,4,5,6,7,8,9,'Cancel',0,'⌫'].map(k=>`<button data-k="${k}">${k}</button>`).join('')}</div>`);
  const done=x=>{who.onkeydown=who.onclick=null;res(x)},press=k=>{if(k==='Cancel')return done(null);v=k==='⌫'||k==='Backspace'?v.slice(0,-1):/^\d$/.test(k)&&v.length<4?v+k:v;who.querySelectorAll('.dots i').forEach((d,i)=>d.className=i<v.length?'on':'');if(v.length===4)setTimeout(()=>done(v),150)};
@@ -373,6 +392,7 @@ function profileHTML(){return `<h2>Profile</h2><p class="mute">Watching as ${esc
 $('.search').insertAdjacentHTML('beforeend','<button id="me" aria-label="Profiles" onclick="picker()"></button>');chip();
 who.oncancel=e=>{if(locked())e.preventDefault()};
 if(locked()){$('#scroll').style.visibility='hidden';useProfile(ME.id)}else if(PR.list.length>1&&!sessionStorage.getItem('issync_picked')){sessionStorage.setItem('issync_picked','1');picker()}
+/* TMDB category rows and popular people */
 const LISTS={movie:[['Trending films this week','trending/movie/week'],['Popular films','movie/popular'],['In cinemas now','movie/now_playing?region=GB'],['Upcoming films','movie/upcoming?region=GB'],['Top rated films','movie/top_rated']],
  tv:[['Trending shows this week','trending/tv/week'],['Popular shows','tv/popular'],['Airing today','tv/airing_today'],['On TV this week','tv/on_the_air'],['Top rated shows','tv/top_rated']]};
 const page=(path,n)=>tmdb(path+(path.includes('?')?'&':'?')+'page='+n);
@@ -387,13 +407,15 @@ function tmRows(){const box=$('#tm');if(!box)return;if(!acct.tmdb){box.innerHTML
  box.querySelectorAll('[data-list]').forEach(el=>listSeen.observe(el))}
 async function seeAll(path,name){openId=null;show(`<div class="page" style="padding-top:70px"><h2>${esc(name)}</h2></div><div class="grid" id="all"></div><div class="page"><button id="next">Load more</button></div>`);
  let n=0;const b=$('#next'),grid=$('#all'),step=async()=>{b.disabled=true;try{const r=await page(path,++n);grid.insertAdjacentHTML('beforeend',r.results.map(x=>tmCard(path,x)).join(''));b.hidden=n>=r.total_pages}catch(e){n--;say('Could not load more')}b.disabled=false};b.onclick=step;step()}
+/* add to Stremio library */
 async function addStremio(){const m=get(openId);if(!m)return;if(!acct.st)return say('Link Stremio under Accounts first');
  try{const old=(await api('datastoreGet',{authKey:acct.st,collection:'libraryItem',ids:[m.id]}))[0],now=new Date().toISOString();
   const item=old?{...old,removed:false,temp:false,_mtime:now}:{_id:m.id,name:m.title,type:kind(m),poster:art('poster',m.id),posterShape:'poster',removed:false,temp:false,_ctime:now,_mtime:now,
    state:{lastWatched:null,timeWatched:0,timeOffset:0,overallTimeWatched:0,timesWatched:0,flaggedWatched:0,duration:0,video_id:null,watched:null,noNotif:false},behaviorHints:{defaultVideoId:null,featuredVideoId:null,hasScheduledVideos:false}};
   await api('datastorePut',{authKey:acct.st,collection:'libraryItem',changes:[item]});add({id:m.id,title:m.title,type:m.type,year:m.year,from:['Stremio']});save();say('Added to your Stremio library')}
  catch(e){say('Stremio did not save it: '+e.message)}}
-async function rd(path,body){const r=await fetch('https://api.real-debrid.com/rest/1.0/'+path+(path.includes('?')?'&':'?')+'auth_token='+enc(acct.rd),body?{method:'POST',body:new URLSearchParams(body)}:undefined);
+/* Real-Debrid: your own downloads and torrents */
+async function rd(path,body){const tok=rdTokenForTorrentio();if(!tok)throw Error('no Real-Debrid token');const r=await fetch('https://api.real-debrid.com/rest/1.0/'+path+(path.includes('?')?'&':'?')+'auth_token='+enc(tok),body?{method:'POST',body:new URLSearchParams(body)}:undefined);
  if(!r.ok)throw Error(r.status===401?'token rejected':'error '+r.status);return r.status===204?{}:r.json()}
 async function linkRd(){const k=$('#rdk').value.trim();if(!k)return;acct.rd=k;try{const u=await rd('user');acct.rdUser=u.username;keep();accounts();say('Real-Debrid linked')}catch(e){delete acct.rd;say('Real-Debrid: '+e.message)}}
 const rdHTML=()=>`<h2>Real-Debrid ${acct.rd?'(linked ✓)':''}</h2>${acct.rd?`<p class="mute">Signed in as ${esc(acct.rdUser)}</p><button class="play" onclick="rdFiles()">Browse my files</button><button onclick="delete acct.rd;keep();accounts()">Unlink</button>`:'<p class="mute">Copy your private API token from real-debrid.com/apitoken.</p><input id="rdk" type="password" placeholder="API token"><button class="play" onclick="linkRd()">Link Real-Debrid</button>'}`;
@@ -410,14 +432,27 @@ async function rdOpen(i){const f=rdList[i];try{if(f.torrent){const t=await rd('t
    if(rdList.length>1)return show(`<div class="page" style="padding-top:70px">${rdList.map((f,n)=>`<button class="file" onclick="rdOpen(${n})">${esc(f.name)}<small>${mb(f.size)}</small></button>`).join('')}</div>`);return rdOpen(0)}
   if(f.link){const u=await rd('unrestrict/link',{link:f.link});Object.assign(f,{url:u.download,name:u.filename,size:u.filesize,type:u.mimeType,id:u.id})}
   player(f)}catch(e){say('Could not open the file: '+e.message)}}
+/* Torrentio & TorrentioRD streams */
 const TORRENTIO='https://torrentio.strem.fun';
 let streamList=[];
-const tioHTML=()=>`<h2>Torrentio / TorrentioRD</h2><p class="mute">Uses your linked Real-Debrid token automatically when available. Optional local WebTorrent/HTTP bridge plays magnets directly in the built-in player when uncached.</p><input id="tiocfg" placeholder="Optional config (e.g. qualityfilter=cam,scr|limit=10)" value="${esc(acct.tioCfg||'')}"><input id="tioBridge" placeholder="Optional magnet stream bridge (e.g. http://127.0.0.1:8888/stream?magnet=)" value="${esc(acct.tioBridge||'')}"><button onclick="acct.tioCfg=$('#tiocfg').value.trim();acct.tioBridge=$('#tioBridge').value.trim();keep();say('Torrentio settings saved')">Save Torrentio config</button>`;
+const tioHTML=()=>`<h2>Torrentio / TorrentioRD</h2><p class="mute">Uses your linked Real-Debrid token automatically when available. Optional local WebTorrent/HTTP bridge plays magnets directly in the built-in player when uncached.</p><input id="tiotoken" type="password" placeholder="Real-Debrid API token for TorrentioRD (optional override)" value="${esc(acct.tioRd||acct.rd||'')}"><input id="tiocfg" placeholder="Optional config (e.g. qualityfilter=cam,scr|limit=10)" value="${esc(acct.tioCfg||'')}"><input id="tioBridge" placeholder="Optional magnet stream bridge (e.g. http://127.0.0.1:8888/stream?magnet=)" value="${esc(acct.tioBridge||'')}"><button onclick="saveTioConfig()">Save Torrentio config</button>`;
+function rdTokenForTorrentio(){return (acct.tioRd||acct.rd||'').trim()}
+function saveTioConfig(){
+ const tok=($('#tiotoken')?.value||'').trim();
+ acct.tioCfg=($('#tiocfg')?.value||'').trim();
+ acct.tioBridge=($('#tioBridge')?.value||'').trim();
+ if(tok){acct.tioRd=tok;if(!acct.rd)acct.rd=tok;acct.tioMode='rd'}
+ else{delete acct.tioRd}
+ keep();
+ accounts();
+ say(tok?'TorrentioRD token & config saved':'Torrentio config saved');
+}
 function torrentioBase(mode='auto'){
  const cfg=(acct.tioCfg||'').trim().replace(/^\/+|\/+$/g,''),parts=[];
  if(cfg)parts.push(cfg.replace(/realdebrid=[^|\/]+/i,'').replace(/^\|+|\|+$/g,''));
- if(mode!=='plain'&&acct.rd){
-  parts.push('realdebrid='+acct.rd);
+ const rdTok=rdTokenForTorrentio();
+ if(mode!=='plain'&&rdTok){
+  parts.push('realdebrid='+rdTok);
  }
  const clean=parts.filter(Boolean).join('|');
  return clean?`${TORRENTIO}/${clean}`:TORRENTIO;
@@ -432,22 +467,27 @@ async function openStreams(id,season,ep){
  const m=get(id);if(!m)return;
  playing=m;
  const type=kind(m),sid=streamId(m,season,ep);
- const preferPlain=acct.tioMode==='plain'||!acct.rd;
+ const rdTok=rdTokenForTorrentio();
+ const preferPlain=acct.tioMode==='plain'||!rdTok;
  const base=torrentioBase(preferPlain?'plain':'rd');
  const url=`${base}/stream/${type}/${enc(sid)}.json`;
- show(`<div class="page" style="padding-top:70px"><h2>${esc(m.title)}</h2><p class="mute">Fetching ${acct.rd&&!preferPlain?'TorrentioRD':'Torrentio'} streams…</p></div>`);
+ show(`<div class="page" style="padding-top:70px"><h2>${esc(m.title)}</h2><p class="mute">Fetching ${rdTok&&!preferPlain?'TorrentioRD':'Torrentio'} streams…</p></div>`);
  try{
   const data=await json(url);
   streamList=(data.streams||[]).map(s=>{
    const title=s.title||s.name||'Stream',firstLine=title.split('\n')[0];
    const infoHash=s.infoHash||(s.url?.match(/([a-f0-9]{40})/i)?.[1]);
    const magnet=s.url?.startsWith('magnet:')?s.url:(infoHash?`magnet:?xt=urn:btih:${infoHash}`:'');
-   return{name:firstLine,detail:title,url:s.url&&/^https?:\/\//.test(s.url)&&!s.behaviorHints?.notWebReady?s.url:'',rawUrl:s.url||'',magnet,infoHash,cached:/⚡|RD\+/i.test((s.name||'')+title),behaviorHints:s.behaviorHints||{}};
+   const httpUrl=s.url&&/^https?:\/\//.test(s.url)?s.url:'';
+   const isResolve=Boolean(httpUrl&&/\/resolve\//.test(httpUrl));
+   const isCached=/⚡|RD\+/i.test((s.name||'')+title)||Boolean(httpUrl&&!isResolve);
+   const filename=s.behaviorHints?.filename||title.match(/[^\n]+\.(mkv|mp4|avi|mov|m4v|ts|webm)/i)?.[0]||firstLine;
+   return{name:firstLine,filename,detail:title,url:httpUrl,isResolve,rawUrl:s.url||'',magnet,infoHash,cached:isCached,behaviorHints:s.behaviorHints||{}};
   });
   if(!streamList.length){
-   return show(`<div class="page" style="padding-top:70px"><h2>${esc(m.title)}</h2><p class="mute">No streams returned for ${esc(sid)}.</p>${acct.rd&&!preferPlain?`<button onclick="acct.tioMode='plain';keep();openStreams('${esc(id)}',${+season||''},${+ep||''})">Try plain Torrentio</button>`:''}</div>`);
+   return show(`<div class="page" style="padding-top:70px"><h2>${esc(m.title)}</h2><p class="mute">No streams returned for ${esc(sid)}.</p>${rdTok&&!preferPlain?`<button onclick="acct.tioMode='plain';keep();openStreams('${esc(id)}',${+season||''},${+ep||''})">Try plain Torrentio</button>`:''}</div>`);
   }
-  show(`<div class="page" style="padding-top:70px"><h2>${esc(m.title)} <small class="mute">${esc(sid)}</small></h2><div class="acts">${acct.rd?`<button class="${!preferPlain?'play':''}" onclick="acct.tioMode='rd';keep();openStreams('${esc(id)}',${+season||''},${+ep||''})">TorrentioRD</button>`:''}<button class="${preferPlain?'play':''}" onclick="acct.tioMode='plain';keep();openStreams('${esc(id)}',${+season||''},${+ep||''})">Torrentio</button></div>${streamList.map((s,i)=>`<button class="file" onclick="playStream(${i})"><span><b>${s.cached?'⚡ ':''}${esc(s.name)}</b><br><small class="mute">${esc(s.detail.replace(/\n/g,' · '))}</small></span><small>${s.url?'▶ Play':acct.rd&&s.infoHash?'+ RD':'Magnet'}</small></button>`).join('')}</div>`);
+  show(`<div class="page" style="padding-top:70px"><h2>${esc(m.title)} <small class="mute">${esc(sid)}</small></h2><div class="acts">${rdTok?`<button class="${!preferPlain?'play':''}" onclick="acct.tioMode='rd';keep();openStreams('${esc(id)}',${+season||''},${+ep||''})">TorrentioRD</button>`:''}<button class="${preferPlain?'play':''}" onclick="acct.tioMode='plain';keep();openStreams('${esc(id)}',${+season||''},${+ep||''})">Torrentio</button></div>${streamList.map((s,i)=>`<button class="file" onclick="playStream(${i})"><span><b>${s.cached?'⚡ ':''}${esc(s.name)}</b><br><small class="mute">${esc(s.detail.replace(/\n/g,' · '))}</small></span><small>${s.url?(s.isResolve?'⚡ Resolve':'▶ Play'):rdTok&&s.infoHash?'+ RD':'Magnet'}</small></button>`).join('')}</div>`);
  }catch(e){
   show(`<div class="page" style="padding-top:70px"><h2>${esc(m.title)}</h2><p class="mute">Torrentio error: ${esc(e.message)}</p></div>`);
  }
@@ -506,7 +546,7 @@ function magnetFailUI(magnet,reason){
   <p class="mute" style="word-break:break-all">${safeMag}</p>
   <div class="acts">
    ${acct.rd?`<button class="play" onclick="retryRdMagnet('${safeMag}')">Wait / Retry on Real-Debrid</button>`:'<button class="play" data-tab="Accounts">Link Real-Debrid</button>'}
-   <button onclick="navigator.clipboard?.writeText('${safeMag}').then(()=>say('Magnet copied')).catch(()=>say('Copy failed'))">Copy magnet</button>
+   <button onclick="copyTextSafe(streamList.find(x=>x.magnet)?.magnet||'')">Copy magnet</button>
    <a class="btn" href="${safeMag}">Open in torrent app</a>
   </div>
  </div>`);
@@ -581,13 +621,18 @@ function stremioDeepLink(m,sid){
 function vlcDeepLink(targetUrl,isMagnet){
  const d=detectDevice();
  const full=isMagnet?withTrackers(targetUrl):targetUrl;
- if(d.isIOS)return `vlc-x-callback://x-callback-url/stream?url=${enc(full)}`;
+ if(d.isIOS){
+  // VLC for iOS / iPadOS supports vlc-x-callback:// for HTTP(S) and magnet links
+  return `vlc-x-callback://x-callback-url/stream?url=${enc(full)}`;
+ }
  if(d.isAndroid){
+  // Android Intent forces VLC player directly for HTTP(S) or magnet links
   if(/^https?:\/\//i.test(full)){
    return `intent://${full.replace(/^https?:\/\//i,'')}#Intent;package=org.videolan.vlc;scheme=${full.startsWith('https')?'https':'http'};type=video/*;end`;
   }
   return `intent:${full}#Intent;package=org.videolan.vlc;type=video/*;end`;
  }
+ // Windows / macOS / Linux desktop VLC protocol handler
  return `vlc://${full}`;
 }
 function openInVlc(i){
@@ -597,25 +642,55 @@ function openInVlc(i){
  const isMag=!s.url&&!!s.magnet;
  const link=vlcDeepLink(target,isMag);
  const d=detectDevice();
+ // Trigger OS/app protocol handler
  window.location.href=link;
  if(!d.isMobile){
+  // Copy link as backup on PC if vlc:// handler isn't registered
   navigator.clipboard?.writeText(isMag?withTrackers(target):target).catch(()=>{});
   say('Opening VLC… (link also copied to clipboard)');
  }else{
   say('Opening VLC Player…');
  }
 }
+async function resolveTorrentioRdUrl(s,onStatus){
+ if(!s.url)return null;
+ try{
+  onStatus?.('Resolving TorrentioRD link…');
+  const resp=await fetch(s.url,{method:'GET',redirect:'follow'});
+  const ct=resp.headers.get('content-type')||'';
+  if(resp.ok&&resp.url&&!/\/resolve\//.test(resp.url)&&!ct.includes('text/html')){
+   return{url:resp.url,name:s.filename||s.name,type:ct||'video/mp4'};
+  }
+ }catch(_){}
+ return null;
+}
 async function openInISSync(i){
  const s=streamList[i];if(!s)return;
+ const rdTok=rdTokenForTorrentio();
  if(s.url){
-  return player({name:s.behaviorHints?.filename||s.name,url:s.url,type:'video/mp4',id:playing?.id||'stream'});
+  if(s.isResolve){
+   show(`<div class="page" style="padding-top:70px"><h2>${esc(playing?.title||'Stream')}</h2><p class="mute" id="rdStatus">Resolving TorrentioRD stream…</p></div>`);
+   const resolvedHttp=await resolveTorrentioRdUrl(s,msg=>{const e=$('#rdStatus');if(e)e.textContent=msg});
+   if(resolvedHttp?.url){
+    return player({name:resolvedHttp.name,url:resolvedHttp.url,type:resolvedHttp.type,id:playing?.id||'stream'});
+   }
+   if(rdTok&&s.magnet){
+    try{
+     const resolved=await resolveRdMagnet(s.magnet,msg=>{const e=$('#rdStatus');if(e)e.textContent=msg});
+     if(resolved.url){
+      return player({name:resolved.name||s.filename||s.name,url:resolved.url,size:resolved.size,type:resolved.type,id:resolved.id});
+     }
+    }catch(_){}
+   }
+  }
+  return player({name:s.filename||s.name,url:s.url,type:isMkvName(s.filename)?'video/x-matroska':'video/mp4',id:playing?.id||'stream'});
  }
- if(acct.rd&&s.magnet){
+ if(rdTok&&s.magnet){
   show(`<div class="page" style="padding-top:70px"><h2>${esc(playing?.title||'Stream')}</h2><p class="mute" id="rdStatus">Sending magnet to Real-Debrid…</p></div>`);
   try{
    const resolved=await resolveRdMagnet(s.magnet,msg=>{const e=$('#rdStatus');if(e)e.textContent=msg});
    if(resolved.url){
-    return player({name:resolved.name||s.name,url:resolved.url,size:resolved.size,type:resolved.type,id:resolved.id});
+    return player({name:resolved.name||s.filename||s.name,url:resolved.url,size:resolved.size,type:resolved.type,id:resolved.id});
    }
    return magnetFailUI(s.magnet,`Real-Debrid status is ${resolved.status||'queued'} (${Math.round(resolved.progress||0)}%). It is not cached/ready for instant streaming yet.`);
   }catch(e){
@@ -623,9 +698,11 @@ async function openInISSync(i){
   }
  }
  if(s.magnet){
-  return playMagnetInPlayer(s.magnet,s.behaviorHints?.filename||s.name);
+  return playMagnetInPlayer(s.magnet,s.filename||s.name);
  }
 }
+function copyTextSafe(txt){if(!txt)return say('Nothing to copy');navigator.clipboard?.writeText(txt).then(()=>say('Link copied')).catch(()=>say('Copy failed'))}
+function copyStreamLink(i){const s=streamList[i];copyTextSafe(s?.url||(s?.magnet?withTrackers(s.magnet):''))}
 function playStream(i){
  const s=streamList[i];if(!s)return;
  const d=detectDevice();
@@ -646,24 +723,98 @@ function playStream(i){
   </div>
   <p class="mute" style="font-size:13px">${isDirect?'Direct HTTPS stream ready for all 3 players.':'Magnet stream: '+esc(vlcHint)+' · Stremio opens the title page directly.'}</p>
   <div class="acts">
-   <button onclick="navigator.clipboard?.writeText('${safeMag}').then(()=>say('Link copied')).catch(()=>say('Copy failed'))">Copy link</button>
+   <button onclick="copyStreamLink(${i})">Copy link</button>
    ${mag?`<a class="btn" href="${esc(mag)}">System torrent app</a>`:''}
   </div>
  </div>`);
 }
-const vp=document.createElement('dialog');vp.id='vp';document.body.append(vp);let file,cues=[],delay=0,track,boost;
+/* video player */
+const vp=document.createElement('dialog');vp.id='vp';document.body.append(vp);let file,cues=[],delay=0,track,boost,mkvPlayer=null;
 const V=()=>$('#vid');
-function player(f){file=f;cues=[];delay=0;track=null;boost=null;const ep=f.name.match(/s(\d{1,2})e(\d{1,3})/i),sid=playing&&(playing.type==='TV Show'?ep&&`${playing.id}:${+ep[1]}:${+ep[2]}`:playing.id);
- vp.innerHTML=`<div class="vbox"><div class="vbar"><button onclick="vp.close()">Back</button><span>${esc(f.name)}</span></div><video id="vid" controls autoplay playsinline src="${esc(f.url)}"></video>
+const isMkvName=name=>/\.mkv(\?|#|$)/i.test(String(name||''));
+function destroyMkvPlayer(){
+ if(mkvPlayer){
+  try{mkvPlayer.pause?.();mkvPlayer.unload?.();mkvPlayer.detachMediaElement?.();mkvPlayer.destroy?.()}catch(_){}
+  mkvPlayer=null;
+ }
+}
+async function loadMpegts(){
+ if(window.mpegts)return window.mpegts;
+ const urls=['https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.min.js','https://unpkg.com/mpegts.js@1.7.3/dist/mpegts.min.js'];
+ for(const u of urls){
+  try{
+   await new Promise((res,rej)=>{
+    const s=document.createElement('script');s.src=u;s.async=true;
+    s.onload=()=>window.mpegts?res():rej(new Error('no mpegts'));
+    s.onerror=()=>rej(new Error('load failed'));
+    document.head.appendChild(s);
+   });
+   if(window.mpegts)return window.mpegts;
+  }catch(_){}
+ }
+ return null;
+}
+function showMkvFallback(reason){
+ const box=$('#mkvNotice');
+ if(!box||!file)return;
+ const sid=playing?streamId(playing,curSeason):'';
+ const sUrl=stremioDeepLink(playing,sid);
+ const vUrl=typeof vlcDeepLink==='function'?vlcDeepLink(file.url,false):'';
+ box.innerHTML=`<div class="page" style="padding:12px;background:#1b1626;border:1px solid #ffffff24;border-radius:12px;margin:8px 12px">
+  <b>MKV / Codec Fallback</b>
+  <p class="mute" style="font-size:13px">${esc(reason||'This browser cannot decode the MKV container or audio track directly.')}</p>
+  <div class="acts" style="margin:6px 0 0">
+   ${vUrl?`<a class="btn" href="${esc(vUrl)}">Open in VLC</a>`:''}
+   <a class="btn" href="${esc(sUrl)}">Open in Stremio</a>
+   <button onclick="navigator.clipboard?.writeText('${esc(file.url||'')}').then(()=>say('Stream URL copied')).catch(()=>say('Copy failed'))">Copy URL</button>
+   <label class="btn">Local MKV file<input type="file" accept=".mkv,video/x-matroska,video/*" hidden onchange="playLocalMkv(this.files[0])"></label>
+  </div>
+ </div>`;
+}
+function playLocalMkv(blob){
+ if(!blob)return;
+ const url=URL.createObjectURL(blob);
+ player({name:blob.name||'local.mkv',url,size:blob.size,type:blob.type||'video/x-matroska',id:'local-mkv',isLocalMkv:true});
+}
+async function attachMkvEngine(videoEl,f){
+ destroyMkvPlayer();
+ const isMkv=f.isLocalMkv||isMkvName(f.name)||isMkvName(f.url)||/matroska/i.test(f.type||'');
+ if(!isMkv){videoEl.src=f.url;return}
+ const mpegts=await loadMpegts();
+ if(mpegts&&mpegts.isSupported()&&/^https?:\/\//i.test(f.url)){
+  try{
+   mkvPlayer=mpegts.createPlayer({type:'mse',isLive:false,url:f.url},{enableWorker:true,lazyLoadMaxDuration:3*60});
+   mkvPlayer.attachMediaElement(videoEl);
+   mkvPlayer.load();
+   mkvPlayer.play()?.catch(()=>{});
+   mkvPlayer.on?.(mpegts.Events.ERROR,()=>{showMkvFallback('MSE demuxer could not decode this MKV stream (likely HEVC/AV1 or AC3/DTS audio).')});
+   return;
+  }catch(_){}
+ }
+ videoEl.src=f.url;
+}
+function player(f){file=f;cues=[];delay=0;track=null;boost=null;destroyMkvPlayer();
+ const ep=f.name.match(/s(\d{1,2})e(\d{1,3})/i),sid=playing&&(playing.type==='TV Show'?ep&&`${playing.id}:${+ep[1]}:${+ep[2]}`:playing.id);
+ vp.innerHTML=`<div class="vbox"><div class="vbar"><button onclick="vp.close()">Back</button><span>${esc(f.name)}</span><label class="btn" style="margin-left:auto;padding:6px 12px">Open .MKV<input type="file" accept=".mkv,video/x-matroska,video/*" hidden onchange="playLocalMkv(this.files[0])"></label></div>
+ <div id="mkvNotice"></div>
+ <video id="vid" controls autoplay playsinline></video>
  <div class="vtools"><label>Speed<select onchange="V().playbackRate=+this.value">${[.5,.75,1,1.25,1.5,1.75,2].map(n=>`<option ${n===1?'selected':''} value="${n}">${n}×</option>`).join('')}</select></label>
  <label>Picture<select onchange="aspect(this.value)"><option value="contain">Fit</option><option value="cover">Zoom</option><option value="fill">Stretch</option><option value="16/9">16:9</option><option value="4/3">4:3</option><option value="21/9">21:9</option></select></label>
  <label>Volume boost<select onchange="amplify(+this.value)">${[1,1.5,2,3].map(n=>`<option value="${n}">${n*100}%</option>`).join('')}</select></label>
  <label>Subtitles<select id="subs" onchange="loadSub(this.value)"><option value="">Off</option></select></label><label class="btn">Subtitle file<input type="file" accept=".srt,.vtt" hidden onchange="this.files[0]?.text().then(useSub)"></label>
  <span><button onclick="shift(-.5)">−0.5s</button> <b id="dl">0.0s</b> <button onclick="shift(.5)">+0.5s</button></span>
  <button onclick="compat()">Compatible version</button><button onclick="info()">File info</button><button onclick="full_()">Full screen</button></div><div id="finfo" class="mute"></div></div>`;
- vp.showModal();V().onerror=()=>say('This browser cannot play this file. Try Compatible version.');
+ vp.showModal();
+ const v=V();
+ v.onerror=()=>{
+  const code=v.error?.code;
+  const msg=code===4?'Codec/container not supported by browser (common with MKV/AC3/DTS/HEVC).':code===2?'Network error while loading stream.':'Playback error.';
+  say(msg);
+  showMkvFallback(msg);
+ };
+ attachMkvEngine(v,f);
  if(sid)json(`https://opensubtitles-v3.strem.io/subtitles/${playing.type==='TV Show'?'series':'movie'}/${sid}.json`).then(d=>{const n={};$('#subs')?.insertAdjacentHTML('beforeend',d.subtitles.filter(x=>(n[x.lang]=(n[x.lang]||0)+1)<=3).sort((a,b)=>(b.lang==='eng')-(a.lang==='eng')).map(x=>`<option value="${esc(x.url)}">${esc(x.lang)} ${n[x.lang]}</option>`).join(''))}).catch(()=>say('Online subtitles could not be loaded'))}
-vp.onclose=()=>{V()?.pause();boost?.ctx.close();vp.innerHTML=''};
+vp.onclose=()=>{destroyMkvPlayer();V()?.pause();boost?.ctx.close();vp.innerHTML=''};
 function aspect(v){const s=V().style,r=v.includes('/');s.aspectRatio=r?v:'';s.objectFit=r?'fill':v;s.flex=r?'0 1 auto':'1';s.width=r?'auto':'100%'}
 async function loadSub(url){if(!url)return useSub('');try{useSub(await(await fetch(url)).text())}catch(e){say('That subtitle could not be loaded')}}
 function useSub(text){const sec=t=>t.replace(',','.').split(':').reduce((a,b)=>a*60+ +b,0);
@@ -671,6 +822,7 @@ function useSub(text){const sec=t=>t.replace(',','.').split(':').reduce((a,b)=>a
 function draw_(){const v=V();track??=v.addTextTrack('subtitles','Subtitles');track.mode='hidden';[...track.cues||[]].forEach(c=>track.removeCue(c));
  cues.forEach(([a,b,t])=>b+delay>0&&track.addCue(new VTTCue(Math.max(0,a+delay),b+delay,t)));track.mode=cues.length?'showing':'disabled'}
 function shift(n){delay+=n;$('#dl').textContent=delay.toFixed(1)+'s';if(cues.length)draw_()}
+/* boosting needs the file server to allow it, so check first */
 async function amplify(n){if(boost){boost.gain.gain.value=n;return boost.ctx.resume()}if(n===1)return;const v=V(),at=v.currentTime;
  try{const a=new AbortController();await fetch(file.url,{signal:a.signal});a.abort()}catch(e){return say('This file server does not allow volume boost')}
  v.crossOrigin='anonymous';v.src=file.url;v.currentTime=at;const ctx=new AudioContext(),gain=ctx.createGain();gain.gain.value=n;ctx.createMediaElementSource(v).connect(gain).connect(ctx.destination);boost={ctx,gain};v.play()}
@@ -678,7 +830,8 @@ async function compat(){try{const d=await rd('streaming/transcode/'+enc(file.id)
 function info(){const v=V(),el=$('#finfo');if(el.innerHTML)return el.innerHTML='';const s=Math.round(v.duration)||0;
  el.innerHTML=[['Name',file.name],['Size',mb(file.size)],['Type',file.type||'Unknown'],['Extension',file.name.split('.').pop().toUpperCase()],['Length',s?`${Math.floor(s/3600)}h ${Math.floor(s/60)%60}m ${s%60}s`:'Unknown'],['Resolution',v.videoWidth?v.videoWidth+' × '+v.videoHeight:'Unknown'],['Average bitrate',s&&file.size?(file.size*8/s/1e6).toFixed(1)+' Mbps':'Unknown'],['Server',new URL(file.url).hostname]].map(([k,x])=>`<p><b>${k}:</b> ${esc(x)}</p>`).join('')}
 function full_(){document.fullscreenElement?document.exitFullscreen():vp.querySelector('.vbox').requestFullscreen().catch(()=>say('Full screen is not available'))}
-const VIDEO=/\.(mp4|m4v|mkv|webm|mov|avi|ts)$/i,MINE={};
+/* your own torrents, attached to a title */
+const VIDEO=/\.(mp4|m4v|mkv|webm|mov|avi|ts)(\?|#|$)/i,MINE={};
 async function paintMine(id){const box=$('#mine');if(!box||box.dataset.id!==id||!MAIN||!acct.rd)return;
  const head=`<div class="page"><h2>Your files</h2>`,form=`<input id="mag" placeholder="Paste your magnet link"><button onclick="addMine($('#mag').value.trim())">Add magnet</button><label class="btn">Upload .torrent file<input type="file" accept=".torrent" hidden onchange="addMine(this.files[0])"></label></div>`;
  const rows=await Promise.all((acct.mine?.[id]||[]).map(async t=>{try{const x=MINE[t]?.status==='downloaded'?MINE[t]:MINE[t]=await rd('torrents/info/'+enc(t));
