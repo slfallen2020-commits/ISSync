@@ -52,6 +52,17 @@ select{background:#171a26;color:var(--ink);border:1px solid #2b2f41;border-radiu
 .where{position:absolute;top:6px;left:6px;z-index:1;display:grid;gap:4px}.card .where img{position:static;width:28px;height:28px;border-radius:7px;box-shadow:0 2px 8px #000a}
 .prov{display:flex;gap:10px;flex-wrap:wrap}.prov img{width:52px;height:52px;border-radius:12px}
 nav button{font-size:13px}button:focus-visible{outline:3px solid var(--hi);outline-offset:-3px}
+.search{display:flex;gap:10px;align-items:center}
+#me{flex:none;width:46px;height:46px;padding:0;border-radius:12px;overflow:hidden;box-shadow:0 0 0 2px #ffffff30}#me img{width:100%;height:100%;object-fit:cover}
+#who{width:100vw;max-width:100vw;height:100%;max-height:100%;padding:0;background:radial-gradient(circle at 50% 0,#242a48,#07080d 70%)}
+.whobox{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:32px 16px;text-align:center}
+.whobox input,.whobox select{width:min(320px,86vw);display:block;margin-top:6px}.whobox label{text-align:left;width:min(320px,86vw)}
+.profs{display:flex;flex-wrap:wrap;justify-content:center;gap:22px;max-width:760px}.prof{background:none;backdrop-filter:none;padding:4px;width:128px;display:grid;gap:8px;justify-items:center;color:var(--mute)}
+.prof span{position:relative;width:118px;height:118px;border-radius:20px;overflow:hidden;border:3px solid transparent;display:grid;place-items:center;font-size:48px;background:#ffffff12;transition:transform .2s}.prof img{width:100%;height:100%;object-fit:cover}
+.prof:hover,.prof:focus-visible{color:var(--ink)}.prof:hover span,.prof:focus-visible span,.prof.on span{border-color:var(--ink);transform:scale(1.06)}.prof i{position:absolute;inset:0;display:grid;place-items:center;background:#0008;font-style:normal;color:#fff;font-size:32px}
+.bigav{width:140px;height:140px;border-radius:24px;object-fit:cover}.chars{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;max-width:420px}.chars button{padding:0;width:58px;height:58px;overflow:hidden;border:3px solid transparent}.chars [aria-pressed=true]{border-color:var(--hi)}.chars img{width:100%;display:block}
+.del{background:#7f1d1d}.all{font-size:13px;padding:4px 12px;margin-left:8px;color:var(--mute)}
+.person{flex:0 0 132px;background:none;backdrop-filter:none;padding:4px;display:grid;gap:8px;justify-items:center}.person img{width:124px;height:124px;border-radius:50%;object-fit:cover;object-position:50% 20%;border:3px solid #ffffff22;transition:border-color .2s}.person:hover img,.person:focus-visible img{border-color:var(--hi)}
 </style></head><body><div class="search"><input id="q" type="search" aria-label="Search"></div><main id="app"></main><div id="err" role="alert"></div><nav id="nav"></nav><dialog id="dlg"></dialog><div id="toast" role="status" popover="manual"></div>
 <script>
 const KEY='issync_v5',$=s=>document.querySelector(s),dlg=$('#dlg');
@@ -116,7 +127,7 @@ function render(){
  app.innerHTML=(heroItem?hero(heroItem,`<button class="play" data-trailer="${esc(heroItem.id)}">▶ Play trailer</button><button data-id="${esc(heroItem.id)}">More info</button>`):(popFailed||(!vetting&&(pop.movie.length||pop.series.length))?`<div class="page"><h2>Nothing to show yet</h2><p class="mute">${ME.limit&&!acct.tmdb?'Add a TMDB key on the Main profile to use age limits.':''}</p></div>`:'<div class="hero sk"></div><div class="rail">'+skel(8)+'</div>'))
  ;
  const rows=[['Continue watching',mine.filter(m=>m.progress)],['Your watchlist',mine.filter(m=>m.list)],...['Stremio','Trakt','IMDb'].map(x=>['From '+x,mine.filter(m=>m.from.includes(x))]),['Top rated in your library',mine.filter(m=>m.rating>=7.5).sort((a,b)=>b.rating-a.rating)],['Popular films',t==='TV Show'?[]:pop.movie],['Popular shows',t==='Movie'?[]:pop.series],...Object.entries(genres).filter(g=>g[1].length>3).sort((a,b)=>b[1].length-a[1].length).slice(0,6)];
- app.insertAdjacentHTML('beforeend','<div id="because"></div><div id="rows"></div>');because();lazy($('#rows'),rows.filter(r=>r[1].length),r=>rail(r[0],r[1]),4)}
+ app.insertAdjacentHTML('beforeend','<div id="tm"></div><div id="because"></div><div id="rows"></div>');tmRows();because();lazy($('#rows'),rows.filter(r=>r[1].length),r=>rail(r[0],r[1]),4)}
 let found=[],st,seq=0,busyQ=false;
 function search(q){clearTimeout(st);const n=++seq;found=[];busyQ=q.length>1;render();if(!busyQ)return;
  st=setTimeout(async()=>{const types=tab==='Movies'?['movie']:tab==='Shows'?['series']:['movie','series'];
@@ -228,13 +239,16 @@ async function slink(){const run=linking={},w=window.open('','_blank');try{
 function expired(){delete acct.st;keep();fail('Your Stremio sign-in has ended. Your library is still saved.',()=>{tab='Accounts';render()});$('#err button').textContent='Link again'}
 /* age ratings from TMDB: UK first, then US */
 let AGES={};try{AGES=JSON.parse(localStorage.getItem('issync_ages'))||{}}catch(e){}
+for(const k in AGES)if(AGES[k]==null)delete AGES[k];
 const TM='https://api.themoviedb.org/3/';
 function tmdb(path){const k=acct.tmdb,long=k.length>40;return json(TM+path+(long?'':(path.includes('?')?'&':'?')+'api_key='+enc(k)),long?{headers:{Authorization:'Bearer '+k}}:undefined)}
-async function age(id){if(AGES[id]!==undefined||!acct.tmdb)return;AGES[id]=null;
+const AGEP={};
+function age(id){if(AGES[id]!=null||!acct.tmdb)return Promise.resolve();return AGEP[id]??=findAge(id).finally(()=>delete AGEP[id])}
+async function findAge(id){
  try{const f=await tmdb(`find/${enc(id)}?external_source=imdb_id`),movie=f.movie_results?.[0],tv=f.tv_results?.[0];let out='';
   if(movie||tv){const r=(await tmdb(movie?`movie/${+movie.id}/release_dates`:`tv/${+tv.id}/content_ratings`)).results||[];
    for(const c of ['GB','US']){const x=r.find(y=>y.iso_3166_1===c),v=movie?x?.release_dates?.map(d=>d.certification).find(Boolean):x?.rating;if(v){out=v;break}}}
-  AGES[id]=out;try{localStorage.setItem('issync_ages',JSON.stringify(AGES))}catch(e){}paintAge(id)}catch(e){delete AGES[id]}}
+  AGES[id]=out;try{localStorage.setItem('issync_ages',JSON.stringify(AGES))}catch(e){}paintAge(id)}catch(e){}}
 function paintAge(id){document.querySelectorAll('[data-age]').forEach(el=>{if(el.dataset.age===id){el.textContent=AGES[id]||'';el.dataset.v=AGES[id]||''}})}
 const badge=(id,cls)=>`<span class="${cls}" data-age="${esc(id)}" data-v="${esc(AGES[id]||'')}">${esc(AGES[id]||'')}</span>`;
 const seen=new IntersectionObserver(list=>list.forEach(x=>{if(x.isIntersecting){seen.unobserve(x.target);age(x.target.dataset.age),where(x.target.dataset.age)}}),{rootMargin:'150px'});
@@ -256,7 +270,7 @@ async function imdb(f){if(!f)return;const[h,...rows]=csv(await f.text()),out=[];
  if(!out.length)return say('No titles found in that file');replace('IMDb',out)}
 function accounts(){$('#app').innerHTML=`<div class="page"><h2>Stremio ${acct.st?'(linked)':''}</h2>${acct.st?'':'<button class="play" onclick="slink()">Link with Stremio (no password)</button><p id="scode"></p><p class="mute">Or sign in with email:</p><input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password"><p class="mute">Your password is sent only to Stremio and is not saved.</p>'}<button class="play" onclick="stremio()">${acct.st?'Sync now':'Link Stremio'}</button>${acct.st?`<button onclick="delete acct.st;replace('Stremio',[])">Unlink</button>`:''}
 <h2>Trakt ${acct.tr?'(linked)':''}</h2>${acct.tr?`<button class="play" onclick="trakt()">Sync now</button><button onclick="delete acct.tr;replace('Trakt',[])">Unlink</button>`:'<p class="mute">Create a free app at trakt.tv/oauth/applications (redirect URI: urn:ietf:wg:oauth:2.0:oob), then paste its ID and secret.</p><input id="cid" placeholder="Client ID"><input id="sec" type="password" placeholder="Client secret"><button class="play" onclick="link()">Link Trakt</button><p id="code"></p>'}
-<h2>Age ratings (TMDB)</h2><p class="mute">Paste your free API key or read access token from themoviedb.org, under Settings then API.</p><input id="tm" type="password" placeholder="${acct.tmdb?'Key saved':'TMDB key'}"><button class="play" onclick="acct.tmdb=$('#tm').value.trim();AGES={};localStorage.removeItem('issync_ages');keep();say('Saved')">Save key</button><p class="mute">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+<h2>TMDB ${acct.tmdb?'(connected ✓)':''}</h2>${acct.tmdb?`<p class="mute">Key saved on this device, ending ${esc(acct.tmdb.slice(-4))}.</p><button onclick="dropKey()">Remove key</button>`:'<p class="mute">Paste your free API key or read access token from themoviedb.org, under Settings then API.</p><input id="tmkey" autocomplete="off" placeholder="TMDB key"><button class="play" onclick="saveKey(this)">Save key</button>'}<p id="tmmsg" role="status"></p><p class="mute">This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming data is from JustWatch.</p>
 <h2>Saved data</h2><p class="mute">Title details and searches are kept on this device to load faster.</p><button onclick="clearCache()">Clear cache</button>
 <h2>IMDb</h2><p class="mute">IMDb offers no account login for apps. Export your watchlist or ratings as CSV and choose it here.</p><input type="file" accept=".csv" onchange="imdb(this.files[0])"></div>`}
 let busy;
@@ -270,19 +284,8 @@ let HIDE={};
 const RANK={U:0,G:0,'TV-Y':0,'TV-Y7':0,'TV-G':0,PG:1,'TV-PG':1,'12':2,'12A':2,'PG-13':2,'15':3,'TV-14':3,'18':4,R:4,R18:4,'TV-MA':4,'NC-17':4};
 const ok=m=>!HIDE[m.id]&&(!ME.limit||RANK[AGES[m.id]]<=RANK[ME.limit]);
 const tried=new Set();let vetting=false;
-async function vet(list){if(!ME.limit||vetting||!acct.tmdb)return;const todo=list.filter(m=>AGES[m.id]===undefined&&!tried.has(m.id));if(!todo.length)return;vetting=true;
+async function vet(list){if(!ME.limit||vetting||!acct.tmdb)return;const todo=list.filter(m=>AGES[m.id]==null&&!tried.has(m.id));if(!todo.length)return;vetting=true;
  while(todo.length){await Promise.all(todo.splice(0,6).map(m=>{tried.add(m.id);return age(m.id)}))}vetting=false;render()}
-const keepPR=()=>localStorage.setItem('issync_profiles',JSON.stringify(PR));
-const hash=async t=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('issync'+t)))].join('.');
-async function pinOk(){if(!PR.pin)return true;const t=prompt('Enter the PIN');if(t!==null&&await hash(t)===PR.pin)return true;if(t!==null)say('Wrong PIN');return false}
-async function useProfile(id){if(id===ME.id||(ME.limit&&!await pinOk()))return;PR.cur=id;keepPR();location.reload()}
-async function addProfile(){const name=$('#pn').value.trim(),limit=$('#pl').value;if(!name)return say('Give the profile a name');
- if(limit&&!PR.pin){const t=prompt('Choose a 4 digit PIN');if(!/^\d{4}$/.test(t||''))return say('A 4 digit PIN is needed for an age limit');PR.pin=await hash(t)}
- PR.list.push({id:'p'+Date.now(),name,limit});keepPR();accounts()}
-async function dropProfile(id){if(!await pinOk())return;PR.list=PR.list.filter(p=>p.id!==id);keepPR();accounts()}
-function profileHTML(){return `<h2>Profiles</h2><p class="mute">Watching as ${esc(ME.name)}</p><div class="acts">${PR.list.map(p=>`<button class="${p.id===ME.id?'play':''}" onclick="useProfile('${esc(p.id)}')">${esc(p.name)}${p.limit?' ('+esc(p.limit)+')':''}</button>`).join('')}</div>
- ${MAIN?`<input id="pn" placeholder="New profile name"><select id="pl" aria-label="Age limit"><option value="">No age limit</option><option>U</option><option>PG</option><option value="12">12</option><option>15</option></select><button onclick="addProfile()">Add profile</button><div class="acts">${PR.list.slice(1).map(p=>`<button onclick="dropProfile('${esc(p.id)}')">Delete ${esc(p.name)}</button>`).join('')}</div><p class="mute">Age limits need a TMDB key, and unrated titles are hidden. The PIN is a family deterrent, not strong security.</p>`:''}
- <button onclick="HIDE={};kv('hide'+SF,HIDE);say('Hidden titles restored')">Restore hidden titles</button>`}
 /* where to watch (UK), data from JustWatch via TMDB */
 const WHERE={};
 async function tid(id){const f=await tmdb(`find/${enc(id)}?external_source=imdb_id`);return f.movie_results?.[0]?['movie',+f.movie_results[0].id]:f.tv_results?.[0]?['tv',+f.tv_results[0].id]:null}
@@ -311,12 +314,76 @@ function hideTitle(){const m=get(openId);if(!m)return;HIDE[m.id]=m.title;kv('hid
 /* TV remote and keyboard: arrows move to the nearest control */
 addEventListener('keydown',e=>{if((e.key==='Backspace'||e.key==='GoBack')&&dlg.open&&!/INPUT|TEXTAREA/.test(e.target.tagName)){e.preventDefault();return history.back()}
  const dir={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!dir||(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&dir[0]))return;
- const all=[...(dlg.open?dlg:document).querySelectorAll('button,a[href],input,select,summary')].filter(x=>x.offsetParent!==null||x.closest('nav,.close')||x.matches('.close'));
+ const all=[...(who.open?who:dlg.open?dlg:document).querySelectorAll('button,a[href],input,select,summary')].filter(x=>x.offsetParent!==null||x.closest('nav,.close')||x.matches('.close'));
  const c=x=>{const r=x.getBoundingClientRect();return[r.x+r.width/2,r.y+r.height/2]},here=document.activeElement,o=all.includes(here)?c(here):[0,0];let best,score=1e9;
  for(const x of all){if(x===here)continue;const p=c(x),dx=p[0]-o[0],dy=p[1]-o[1],fwd=dx*dir[0]+dy*dir[1];if(fwd<=5)continue;const n=fwd+3*Math.abs(dx*dir[1]+dy*dir[0]);if(n<score){score=n;best=x}}
  if(best){e.preventDefault();best.focus();best.scrollIntoView({block:'nearest',inline:'nearest'})}});
+async function saveKey(btn){const k=$('#tmkey').value.replace(/\s+/g,'').replace(/^Bearer/i,''),msg=t=>{const e=$('#tmmsg');if(e)e.textContent=t};
+ if(!k)return msg('Paste your key first.');btn.disabled=true;msg('Checking with TMDB…');
+ try{const long=k.length>40,r=await fetch(TM+'authentication'+(long?'':'?api_key='+enc(k)),long?{headers:{Authorization:'Bearer '+k}}:undefined);
+  if(r.status===401){btn.disabled=false;return msg('TMDB rejected that key. Copy it again.')}if(!r.ok)throw Error('TMDB answered '+r.status);
+  acct.tmdb=k;resetTmdb();keep();accounts();say('TMDB connected')}catch(e){btn.disabled=false;msg('Could not reach TMDB: '+e.message)}}
+function resetTmdb(){AGES={};for(const o of [WHERE,CAST])for(const k in o)delete o[k];tried.clear();try{localStorage.removeItem('issync_ages')}catch(e){}}
+function dropKey(){delete acct.tmdb;resetTmdb();keep();accounts()}
 const baseAccounts=accounts;
-accounts=function(){if(MAIN){baseAccounts();$('#app .page').insertAdjacentHTML('afterbegin',profileHTML())}else $('#app').innerHTML=`<div class="page">${profileHTML()}</div>`};
+accounts=function(){const typed=[...document.querySelectorAll('#app input:not([type=file])')].map(e=>[e.id,e.value]);if(MAIN){baseAccounts();$('#app .page').insertAdjacentHTML('afterbegin',profileHTML())}else $('#app').innerHTML=`<div class="page">${profileHTML()}</div>`;typed.forEach(([id,v])=>{const e=id&&document.getElementById(id);if(e&&v)e.value=v})};
+const keepPR=()=>localStorage.setItem('issync_profiles',JSON.stringify(PR));
+const hash=async t=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('issync'+t)))].join('.');
+/* original profile characters, drawn here */
+const eyes='<circle cx="36" cy="50" r="6"/><circle cx="64" cy="50" r="6"/><path d="M36 68q14 12 28 0" fill="none" stroke="#000" stroke-width="5" stroke-linecap="round"/>';
+const CHARS=[['#e11d48','<rect x="20" y="26" width="60" height="58" rx="12" fill="#e5e7eb"/><path d="M50 26V12" stroke="#e5e7eb" stroke-width="6"/><circle cx="50" cy="12" r="6" fill="#facc15"/>'],
+['#7c3aed','<path d="M18 22l22 14h20l22-14v40a32 28 0 01-64 0z" fill="#fbbf24"/>'],['#0d9488','<ellipse cx="50" cy="52" rx="34" ry="38" fill="#a3e635"/>'],
+['#2563eb','<path d="M18 90V48a32 32 0 0164 0v42l-11-9-10 9-11-9-11 9-10-9z" fill="#fff"/>'],['#ea580c','<circle cx="24" cy="28" r="13"/><circle cx="76" cy="28" r="13"/><circle cx="50" cy="55" r="34" fill="#fff"/>'],['#334155','<circle cx="50" cy="52" r="34" fill="#38bdf8"/><path d="M14 38q36-34 72 0z" fill="#f43f5e"/>']]
+ .map(([bg,art])=>'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="${bg}"/>${art}${eyes}</svg>`));
+const av=p=>p.img?.startsWith('data:image/')?p.img:CHARS[p.av??Math.max(0,PR.list.indexOf(p))%CHARS.length];
+const who=document.createElement('dialog');who.id='who';document.body.append(who);
+function panel(html){who.innerHTML=`<div class="whobox">${html}</div>`;if(!who.open)who.showModal()}
+const tile=(p,fn,edit)=>`<button class="prof ${p.id===ME.id?'on':''}" onclick="${fn}('${esc(p.id)}')"><span><img alt="" src="${esc(av(p))}">${edit?'<i>✎</i>':''}</span>${esc(p.name)}${p.limit?`<small>Up to ${esc(p.limit)}</small>`:''}</button>`;
+function picker(manage){panel(`<h1>${manage?'Manage profiles':'Who’s watching?'}</h1><div class="profs">${PR.list.map(p=>tile(p,manage?'editProfile':'useProfile',manage)).join('')}${PR.list.length<8?'<button class="prof add" onclick="newProfile()"><span>+</span>Add profile</button>':''}</div>
+ <div class="acts"><button onclick="${manage?'picker()':'manageProfiles()'}">${manage?'Done':'Manage profiles'}</button>${manage?'':'<button onclick="who.close()">Close</button>'}</div>`)}
+function askPin(title){return new Promise(res=>{panel(`<h1>${esc(title)}</h1><input id="pin" type="password" inputmode="numeric" maxlength="4" aria-label="4 digit PIN"><div class="acts"><button class="play" id="pok">OK</button><button id="pno">Cancel</button></div>`);
+ $('#pin').focus();$('#pok').onclick=()=>res($('#pin').value);$('#pno').onclick=()=>res(null)})}
+async function pinOk(){if(!PR.pin)return true;const t=await askPin('Enter the PIN');if(t!==null&&await hash(t)===PR.pin)return true;if(t!==null)say('Wrong PIN');return false}
+async function manageProfiles(){if(await pinOk())picker(true);else picker()}
+async function useProfile(id){if(id===ME.id)return who.close();if(ME.limit&&!await pinOk())return picker();PR.cur=id;keepPR();sessionStorage.setItem('issync_picked','1');location.reload()}
+let draft;
+async function newProfile(){if(ME.limit&&!await pinOk())return picker();draft={id:'p'+Date.now(),name:'',limit:'',av:PR.list.length%CHARS.length};editor()}
+function editProfile(id){draft={...PR.list.find(p=>p.id===id)};editor()}
+function editor(){const isNew=!PR.list.some(p=>p.id===draft.id),main=draft.id==='main';
+ panel(`<h1>${isNew?'Add profile':'Edit profile'}</h1><img class="bigav" alt="" src="${esc(av(draft))}">
+ <div class="chars">${CHARS.map((c,i)=>`<button aria-label="Character ${i+1}" aria-pressed="${!draft.img&&draft.av===i}" onclick="keepDraft();draft.av=${i};delete draft.img;editor()"><img alt="" src="${esc(c)}"></button>`).join('')}</div>
+ <label>Use your own picture<input type="file" accept="image/*" onchange="photo(this.files[0])"></label>
+ <label>Name<input id="pn" maxlength="20" value="${esc(draft.name)}"></label>
+ ${main?'':`<label>Age restriction<select id="pl">${[['','All ages'],['U','U'],['PG','PG and under'],['12','12 and under'],['15','15 and under'],['18','18 and under']].map(([v,t])=>`<option value="${v}" ${draft.limit===v?'selected':''}>${t}</option>`).join('')}</select></label><p class="mute">Restrictions need a TMDB key. Unrated titles are hidden.</p>`}
+ <div class="acts"><button class="play" onclick="saveProfile()">Save</button><button onclick="picker(true)">Cancel</button>${isNew||main?'':'<button class="del" onclick="deleteProfile(this)">Delete profile</button>'}</div>`)}
+function keepDraft(){draft.name=$('#pn').value;if($('#pl'))draft.limit=$('#pl').value}
+async function photo(f){if(!f)return;keepDraft();try{const b=await createImageBitmap(f),c=document.createElement('canvas'),n=Math.min(b.width,b.height);c.width=c.height=192;c.getContext('2d').drawImage(b,(b.width-n)/2,(b.height-n)/2,n,n,0,0,192,192);draft.img=c.toDataURL('image/jpeg',.85);editor()}catch(e){say('That picture could not be read')}}
+async function saveProfile(){keepDraft();draft.name=draft.name.trim();if(!draft.name)return say('Give the profile a name');
+ if(draft.limit&&!PR.pin){const t=await askPin('Choose a 4 digit PIN');if(!/^\d{4}$/.test(t||'')){say('A 4 digit PIN is needed');return editor()}PR.pin=await hash(t)}
+ const i=PR.list.findIndex(p=>p.id===draft.id),changed=draft.id===ME.id&&draft.limit!==ME.limit;if(i<0)PR.list.push(draft);else PR.list[i]=draft;keepPR();
+ if(changed)return location.reload();Object.assign(ME,draft.id===ME.id?draft:{});chip();picker(true)}
+async function deleteProfile(btn){if(!btn.dataset.sure){btn.dataset.sure=1;btn.textContent='Tap again to delete';return}
+ const id=draft.id;PR.list=PR.list.filter(p=>p.id!==id);for(const k of ['lib','eps','hide'])await kv(k+':'+id,k==='lib'?[]:{}).catch(()=>{});
+ if(id===ME.id){PR.cur='main';keepPR();return location.reload()}keepPR();picker(true)}
+function chip(){$('#me').innerHTML=`<img alt="" src="${esc(av(PR.list.find(p=>p.id===ME.id)||ME))}">`}
+function profileHTML(){return `<h2>Profile</h2><p class="mute">Watching as ${esc(ME.name)}</p><button class="play" onclick="picker()">Switch or manage profiles</button><button onclick="HIDE={};kv('hide'+SF,HIDE);say('Hidden titles restored')">Restore hidden titles</button>`}
+$('.search').insertAdjacentHTML('beforeend','<button id="me" aria-label="Profiles" onclick="picker()"></button>');chip();
+if(PR.list.length>1&&!sessionStorage.getItem('issync_picked')){sessionStorage.setItem('issync_picked','1');picker()}
+/* TMDB category rows and popular people */
+const LISTS={movie:[['Trending films this week','trending/movie/week'],['Popular films','movie/popular'],['In cinemas now','movie/now_playing?region=GB'],['Upcoming films','movie/upcoming?region=GB'],['Top rated films','movie/top_rated']],
+ tv:[['Trending shows this week','trending/tv/week'],['Popular shows','tv/popular'],['Airing today','tv/airing_today'],['On TV this week','tv/on_the_air'],['Top rated shows','tv/top_rated']]};
+const page=(path,n)=>tmdb(path+(path.includes('?')?'&':'?')+'page='+n);
+const tmCard=(path,x)=>{const t=path.includes('tv')?'tv':'movie';return `<button class="card" data-tm="${t}:${+x.id}" aria-label="${esc(x.title||x.name)}">${esc(x.title||x.name)}${face(x.poster_path)}</button>`};
+const folk=x=>`<button class="person" data-person="${+x.id}">${x.profile_path?face(x.profile_path):'<img alt="" src="'+CHARS[3]+'">'}<span>${esc(x.name)}</span></button>`;
+const listSeen=new IntersectionObserver(es=>es.forEach(async e=>{if(!e.isIntersecting)return;const el=e.target,path=el.dataset.list;listSeen.unobserve(el);
+ try{const r=(await page(path,1)).results,rail=el.querySelector('.rail');rail.innerHTML=r.map(x=>path.startsWith('person')?folk(x):tmCard(path,x)).join('')}catch(x){el.querySelector('.rail').innerHTML='<p class="mute">Could not load this list.</p>'}}),{rootMargin:'300px'});
+function tmRows(){const box=$('#tm');if(!box)return;if(!acct.tmdb){box.innerHTML=MAIN?'<div class="page"><p class="mute">Add a TMDB key to see trending, upcoming and popular people.</p><button data-tab="Accounts">Add key</button></div>':'';return}
+ let l=tab==='Movies'?LISTS.movie:tab==='Shows'?LISTS.tv:[LISTS.movie[0],LISTS.tv[0]];
+ if(ME.limit)l=tab==='Shows'?[]:[['Films for this profile',`discover/movie?certification_country=GB&certification.lte=${ME.limit==='12'?'12A':ME.limit}&sort_by=popularity.desc`]];else l=[...l,['Popular people','person/popular']];
+ box.innerHTML=l.map(([n,p])=>`<section data-list="${esc(p)}"><h2>${esc(n)}${p.startsWith('person')?'':` <button class="all" onclick="seeAll('${esc(p)}','${esc(n)}')">See all</button>`}</h2><div class="rail">${'<div class="card sk"></div>'.repeat(8)}</div></section>`).join('');
+ box.querySelectorAll('[data-list]').forEach(el=>listSeen.observe(el))}
+async function seeAll(path,name){openId=null;show(`<div class="page" style="padding-top:70px"><h2>${esc(name)}</h2></div><div class="grid" id="all"></div><div class="page"><button id="next">Load more</button></div>`);
+ let n=0;const b=$('#next'),grid=$('#all'),step=async()=>{b.disabled=true;try{const r=await page(path,++n);grid.insertAdjacentHTML('beforeend',r.results.map(x=>tmCard(path,x)).join(''));b.hidden=n>=r.total_pages}catch(e){n--;say('Could not load more')}b.disabled=false};b.onclick=step;step()}
 (async()=>{try{const v=await kv('lib'+SF);if(!MAIN)lib=v||[];else{if(v)lib=v;else if(lib.length)await kv('lib',slim());localStorage.removeItem(KEY)}EPS=await kv('eps'+SF)||{};HIDE=await kv('hide'+SF)||{}}catch(e){}
 render();
 loadPopular();
